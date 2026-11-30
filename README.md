@@ -23,7 +23,7 @@ toko-pak-hambali/
 │   └── README-SPOILER.md     # daftar vuln (spoiler lengkap)
 ├── database/
 │   ├── schema.sql            # struktur tabel
-│   └── seed.sql              # data awal (users, produk, invoice, komentar)
+│   └── seed.sql              # data awal (users, produk, invoice, komentar, rahasia)
 ├── vulnerabilities/          # writeup per kerentanan
 │   ├── sql-injection/        # search, detail produk, login
 │   ├── xss/                  # stored XSS di komentar
@@ -31,7 +31,12 @@ toko-pak-hambali/
 │   ├── path-traversal/       # download file
 │   ├── command-injection/    # ping admin
 │   ├── file-upload/          # upload tanpa validasi
+│   ├── ssti/                 # kartu ucapan (eval template)
+│   ├── ssrf/                 # webhook mitra
+│   ├── csrf/                 # edit profil tanpa token
+│   ├── open-redirect/        # tautan mitra
 │   └── auth/                 # plaintext password, role cookie, authz lemah
+├── flag_discovery/           # berkas target untuk challenge traversal & command injection
 ├── uploads/                  # berkas publik aplikasi
 ├── Dockerfile
 ├── docker-compose.yml
@@ -62,14 +67,33 @@ python3 web-application/app.py
 Buka http://localhost:8383. Akun demo: `budi/budi123`, `siti/siti456`.
 Akun admin sengaja tidak diumumkan: temukan lewat SQL injection.
 
-## Alur Latihan yang Disarankan
+## Sistem Flag (CTF)
 
-1. Coba form pencarian dengan tanda kutip -> lihat error SQL bocor
-2. `%' OR 1=1 --` -> lihat semua stok
-3. UNION di halaman produk -> ekstrak password user
-4. Bypass login -> masuk sebagai user pertama yang cocok
-5. Dengan sesi admin, buka Panel Admin -> utilitas ping -> command injection
-6. Sebagai user biasa: IDOR invoice, path traversal download, upload HTML -> XSS
+10 flag berformat `HAMBALI{...}` tersembunyi di seluruh aplikasi. Kirim temuanmu
+di halaman **Papan Flag** (`/flag`) untuk mencatat progres. Jangan baca folder
+`vulnerabilities/` kalau mau blind practice — di situ semua jawabannya.
+
+## Roadmap Berjenjang
+
+### Level 1 - Pemanasan (tanpa prasyarat)
+1. FLAG01: buka halaman Mitra, periksa header respons redirect (`curl -i` / devtools)
+2. FLAG06: download berasal dari folder uploads; coba `?file=../` dan naikkan levelnya
+3. FLAG05: masuk sebagai budi, lalu lihat invoice milik orang lain (parameter `id`)
+
+### Level 2 - Injection dasar
+4. FLAG02: pencarian & detail produk bocor SQL error; pakai UNION baca tabel `rahasia`
+5. FLAG03: bypass login `' OR '1'='1' -- ` -> masuk panel admin
+
+### Level 3 - Eksekusi kode
+6. FLAG07: utilitas ping di panel admin; shell escape klasik, jelajahi dulu dengan `;pwd;ls` lalu baca berkas flag di folder `flag_discovery/`
+7. FLAG09: kartu ucapan mendukung `{{ekspresi}}` -> ekspresi Python
+8. FLAG08: dengan sesi admin, webhook fetch URL apa pun -> halaman internal
+
+### Level 4 - Browser & logika
+9. FLAG04: komentar produk dirender mentah; cookie spesial muncul setelah login
+10. FLAG10: form edit profil tanpa token; buat halaman penyerang di luar aplikasi
+
+Semua writeup (kode rentan + versi aman) ada di folder `vulnerabilities/`.
 
 ## Perbandingan Rentan vs Aman
 

@@ -1,6 +1,11 @@
 CREATE TABLE users(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         username TEXT, password TEXT, role TEXT, saldo INTEGER DEFAULT 50000)
+CREATE TABLE rahasia(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        isi TEXT)
+CREATE TABLE profil_web(
+        user_id INTEGER, nama_tampilan TEXT)
 CREATE TABLE produk(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         nama TEXT, deskripsi TEXT, harga INTEGER, stok INTEGER, kategori TEXT)

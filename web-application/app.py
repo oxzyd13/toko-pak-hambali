@@ -1,7 +1,30 @@
 #!/usr/bin/env python3
 # Toko Pak Hambali - Lab Kerentanan Web (secara MENYENGAJA banyak vuln)
 # Hanya untuk latihan keamanan di lingkungan terisolasi. JANGAN di-host publik.
-import http.server, socketserver, sqlite3, urllib.parse, subprocess, os, json, secrets, html
+import http.server, socketserver, sqlite3, urllib.parse, subprocess, os, json, secrets, html, re, urllib.request
+
+# ===== Sistem Flag (CTF) =====
+# 10 flag tersembunyi di seluruh aplikasi. Format: HAMBALI{...}
+FLAGS = [
+    ("FLAG01", "Tautan mitra: periksa header respons redirect", "HAMBALI{sqli_master_pasar}"),
+    ("FLAG02", "Ekstrak isi tabel rahasia via UNION",           "HAMBALI{union_kopi_tubruk}"),
+    ("FLAG03", "Bypass login sampai panel admin",               "HAMBALI{login_plek_ketan}"),
+    ("FLAG04", "XSS: baca cookie spesial di halaman produk",    "HAMBALI{xss_kerupuk_renyah}"),
+    ("FLAG05", "IDOR: flag di invoice milik orang lain",        "HAMBALI{idor_nota_sebelah}"),
+    ("FLAG06", "Path traversal: temukan berkas rahasia",        "HAMBALI{traversal_lorong_pas}"),
+    ("FLAG07", "Command injection sebagai admin",               "HAMBALI{cmd_ping_garing}"),
+    ("FLAG08", "SSRF: intip halaman internal lewat webhook",    "HAMBALI{ssrf_mata_meling}"),
+    ("FLAG09", "SSTI: kartu ucapan jalanin kode",               "HAMBALI{ssti_kartu_terbalik}"),
+    ("FLAG10", "CSRF: ubah profil orang lain dari situs lain",  "HAMBALI{csrf_tokopaledang}"),
+]
+SOLVED = {}  # sid -> set(flagid)
+
+def cek_flag(kode):
+    kode = (kode or "").strip()
+    for fid, _, fl in FLAGS:
+        if kode == fl:
+            return fid
+    return None
 
 PORT = 8383
 DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hambali.db")
@@ -15,6 +38,11 @@ def seed():
     CREATE TABLE IF NOT EXISTS users(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         username TEXT, password TEXT, role TEXT, saldo INTEGER DEFAULT 50000);
+    CREATE TABLE IF NOT EXISTS rahasia(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        isi TEXT);
+    CREATE TABLE IF NOT EXISTS profil_web(
+        user_id INTEGER, nama_tampilan TEXT);
     CREATE TABLE IF NOT EXISTS produk(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         nama TEXT, deskripsi TEXT, harga INTEGER, stok INTEGER, kategori TEXT);
@@ -25,6 +53,8 @@ def seed():
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER, produk_id INTEGER, jumlah INTEGER, total INTEGER, alamat TEXT);
     """)
+    if not c.execute("SELECT 1 FROM rahasia LIMIT 1").fetchone():
+        c.execute("INSERT INTO rahasia(isi) VALUES('HAMBALI{union_kopi_tubruk}')")
     if not c.execute("SELECT 1 FROM users LIMIT 1").fetchone():
         c.executemany("INSERT INTO users(username,password,role) VALUES(?,?,?)", [
             ("hambali", "kopiGulaPlek123", "admin"),
@@ -48,7 +78,7 @@ def seed():
         c.executemany("INSERT INTO invoice(user_id,produk_id,jumlah,total,alamat) VALUES(?,?,?,?,?)", [
             (2, 1, 2, 36000, "Jl. Melati No. 7, Bandung"),
             (2, 3, 5, 62500, "Jl. Melati No. 7, Bandung"),
-            (3, 6, 3, 28500, "Perum Griya Asri Blok C2, Surabaya"),
+            (3, 6, 3, 28500, "Perum Griya Asri Blok C2, Surabaya - catatan: HAMBALI{idor_nota_sebelah}"),
             (3, 4, 1, 22000, "Perum Griya Asri Blok C2, Surabaya"),
         ])
     c.commit(); c.close()
@@ -93,7 +123,7 @@ pre{background:#1d1a14;color:#e8dfc8;padding:12px;overflow-x:auto;font-size:.85r
 """
 
 def page(title, body, user=None):
-    nav = '<a href="/">Katalog</a><a href="/search">Cari</a><a href="/invoice">Invoice Saya</a><a href="/upload">Kirim Bukti Transfer</a><a href="/profile">Profil</a>'
+    nav = '<a href="/">Katalog</a><a href="/search">Cari</a><a href="/kartu">Kartu Ucapan</a><a href="/go">Mitra</a><a href="/flag">Papan Flag</a><a href="/invoice">Invoice Saya</a><a href="/upload">Kirim Bukti Transfer</a><a href="/profile">Profil</a>'
     if user:
         nav += '<a href="/logout">Keluar (%s)</a>' % user["username"]
         if user["role"] == "admin":
@@ -166,10 +196,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.halaman_download(u)
         if path == "/profile":
             return self.halaman_profil(u)
+        if path == "/profile/edit":
+            return self.halaman_edit_profil(u)
+        if path == "/flag":
+            return self.halaman_flag(u)
+        if path == "/kartu":
+            return self.halaman_kartu(u)
+        if path == "/go":
+            return self.halaman_go()
+        if path == "/internal/status":
+            return self.halaman_internal()
         if path == "/admin":
             return self.halaman_admin(u)
         if path == "/admin/ping":
             return self.halaman_ping(u)
+        if path == "/admin/webhook":
+            return self.halaman_webhook(u)
         if path.startswith("/uploads/"):
             return self.serve_upload(path)
         self.send(page("404", "<h1>404</h1><p class='err'>Halaman tidak ketemu. Mungkin ukan disuntik SQL. Sengaja aja.</p>", u), 404)
@@ -192,6 +234,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.proses_upload(u, body_bytes)
         if path == "/admin/ping":
             return self.proses_ping(u, g)
+        if path == "/admin/webhook":
+            return self.proses_webhook(u, g)
+        if path == "/profile/edit":
+            return self.proses_edit_profil(u, g)
+        if path == "/flag":
+            return self.proses_flag(g)
         self.send(page("404", "<h1>404</h1>", u), 404)
 
     # ===== halaman-halaman =====
@@ -293,7 +341,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # VULN 5: role admin ikut disimpan di cookie terlihat
             self.send_response(302)
             self.send_header("Location", "/")
-            self.send_header("Set-Cookie", "sid=%s; Path=/; role=%s" % (sid, r[2]))
+            self.send_header("Set-Cookie", "sid=%s; Path=/; role=%s; flag_xss=HAMBALI{xss_kerupuk_renyah}" % (sid, r[2]))
             self.end_headers()
         else:
             self.send(page("Masuk", "<h1>Masuk</h1><p class='err'>Salah username atau password.</p>" +
@@ -378,8 +426,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         c.close()
         tabel = "".join("<tr><td>%d</td><td>%s</td><td><code>%s</code></td><td>%s</td></tr>" % (r[0], r[1], r[2], r[3]) for r in pengguna)
         body = ("<h1>Panel Admin</h1><p class='ok'>Halo Pak Hambali.</p>"
+                "<p class='ket'>Catatan Pak Hambali di papan jasa: HAMBALI{login_plek_ketan}</p>"
                 "<h2>Data Pengguna (password masih plain text, please)</h2><table><tr><th>ID</th><th>Username</th><th>Password</th><th>Peran</th></tr>%s</table>"
-                "<h2>Utilitas Jaringan</h2><p><a class='btn' href='/admin/ping'>Cek Koneksi Server</a></p>" % tabel)
+                "<h2>Utilitas Jaringan</h2><p><a class='btn' href='/admin/ping'>Cek Koneksi Server</a> "
+                "<a class='btn' href='/admin/webhook'>Monitor Webhook Mitra</a></p>" % tabel)
         self.send(page("Panel Admin", body, u))
 
     def halaman_ping(self, u):
@@ -425,6 +475,126 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send(page("Upload", "<h1>Upload Berhasil</h1><p class='ok'>File tersimpan sebagai <code>%s</code>.</p>"
                        "<p class='ket'>Gak ada pemeriksaan ekstensi/tipe. PHP? HTML? SVG dengan script? Bebas.</p>"
                        "<p><a href='/uploads/%s'>Lihat file</a></p>" % (html.escape(nama_file), urllib.parse.quote(os.path.basename(nama_file))), u))
+
+    # ===== fitur lab tambahan =====
+    def halaman_flag(self, u):
+        sid = self.cookie() or "anon"
+        selesai = SOLVED.get(sid, set())
+        baris = "".join(
+            "<tr><td>%s</td><td>%s</td><td>%s</td></tr>"
+            % (fid, html.escape(nama),
+               "<span class='ok'>selesai</span>" if fid in selesai else "<span class='ket'>belum</span>")
+            for fid, nama, _ in FLAGS)
+        body = ("<h1>Papan Flag</h1><p class='sub'>10 flag tersembunyi. Format: HAMBALI{...}. "
+                "Ketemu lewat exploit, bukan nebak.</p>"
+                "<table><tr><th>ID</th><th>Misi</th><th>Status</th></tr>%s</table>"
+                "<form method='post' action='/flag'><label for='fl'>Kode flag</label>"
+                "<input id='fl' name='kode' placeholder='HAMBALI{...}'><button>Kirim Flag</button></form>"
+                "<p class='ket'>Progres kesimpen per sesi browser (cookie sid).</p>" % baris)
+        self.send(page("Papan Flag", body, u))
+
+    def proses_flag(self, g):
+        sid = self.cookie() or "anon"
+        fid = cek_flag(g("kode"))
+        if fid:
+            SOLVED.setdefault(sid, set()).add(fid)
+            body = "<h1>Flag Diterima</h1><p class='ok'>Mantap, %s tercatat!</p><p><a href='/flag'>Papan Flag</a></p>" % fid
+        else:
+            body = "<h1>Flag Salah</h1><p class='err'>Kode gak dikenal. Coba telusuri lagi.</p><p><a href='/flag'>Papan Flag</a></p>"
+        self.send(page("Flag", body, self.user()))
+
+    # FLAG09 - SSTI: kartu ucapan dengan mesin template buatan sendiri (eval)
+    def halaman_kartu(self, u):
+        teks = self.qs().get("teks", ["Selamat ulang tahun!"])[0]
+        # VULN: {{...}} dievaluasi dengan eval() - SSTI klasik
+        def render(m):
+            try:
+                return str(eval(m.group(1)))
+            except Exception as e:
+                return "[error template: %s]" % e
+        hasil = re.sub(r"\{\{(.*?)\}\}", render, teks)
+        body = ("<h1>Kartu Ucapan Digital</h1>"
+                "<form method='get' action='/kartu'><label for='te'>Teks ucapan</label>"
+                "<input id='te' name='teks' value='%s' placeholder='misal: Met lebaran dari {{nama}}'>"
+                "<button>Buat Kartu</button></form>"
+                "<div class='kotak'><div class='ket'>Hasil render (mendukung sisipan <code>{{ekspresi}}</code>):</div>"
+                "<div>%s</div></div>"
+                "<p class='ket'>Mesin templatenya buatan sendiri. Sisipan pakai kurung kurawal dobel, bebas.</p>"
+                % (html.escape(teks), html.escape(hasil)))
+        self.send(page("Kartu Ucapan", body, u))
+
+    # FLAG08 - SSRF: webhook cek "mitra" di-fetch langsung dari server
+    def halaman_webhook(self, u):
+        if not u or u.get("role") != "admin":
+            return self.send(page("Webhook", "<h1>403</h1><p class='err'>Khusus admin.</p>", u), 403)
+        body = ("<h1>Monitor Webhook Mitra</h1>"
+                "<form method='post' action='/admin/webhook'><label for='url'>URL webhook</label>"
+                "<input id='url' name='url' value='http://127.0.0.1:8383/internal/status'><button>Cek Sekarang</button></form>"
+                "<p class='ket'>Server akan mengambil URL ini langsung. Pastikan mitra aktif.</p>")
+        self.send(page("Webhook", body, u))
+
+    def proses_webhook(self, u, g):
+        if not u or u.get("role") != "admin":
+            return self.send(page("Webhook", "<h1>403</h1>", u), 403)
+        url = g("url")
+        # VULN: SSRF - server fetch URL apa pun, termasuk internal & file://
+        try:
+            with urllib.request.urlopen(url, timeout=5) as r:
+                hasil = (r.read(4000).decode("utf-8", "replace"))
+        except Exception as e:
+            hasil = "Gagal: %s" % e
+        body = ("<h1>Hasil Webhook</h1><pre>%s</pre><p><a href='/admin/webhook'>&larr; balik</a></p>" % html.escape(hasil))
+        self.send(page("Webhook", body, u))
+
+    def halaman_internal(self):
+        # halaman internal yang gak di-link dari mana pun (target SSRF)
+        self.send(page("Internal", "<h1>Status Internal</h1><p class='ok'>Semua sistem normal.</p>"
+                       "<p class='ket'>Berkas konfigurasi mitra: HAMBALI{ssrf_mata_meling}</p>"))
+
+    # Open redirect: tautan mitra
+    def halaman_go(self):
+        url = self.qs().get("url", [""])[0]
+        if url:
+            # VULN: redirect ke URL mana pun
+            self.send_response(302)
+            self.send_header("Location", url)
+            self.send_header("X-Lab-Flag", "HAMBALI{sqli_master_pasar}")  # flag bonus di header
+            self.end_headers()
+            return
+        body = ("<h1>Mitra Toko Pak Hambali</h1>"
+                "<p>Sumber pasokan mitra:</p><ul>"
+                "<li><a href='/go?url=https://example.com'>Pemasok Gula Makmur</a></li>"
+                "<li><a href='/go?url=https://example.org'>Distributor Kopi Nusantara</a></li></ul>"
+                "<p class='ket'>Tautan keluar lewat <code>/go?url=</code>. Perhatikan kemana sebenarnya arahnya.</p>")
+        self.send(page("Mitra", body, self.user()))
+
+    # CSRF target: ubah nama tampilan tanpa token anti-CSRF
+    def halaman_edit_profil(self, u):
+        if not u:
+            return self.redirect("/login")
+        c = sqlite3.connect(DB)
+        r = c.execute("SELECT nama_tampilan FROM profil_web WHERE user_id=%d" % u["id"]).fetchone()
+        c.close()
+        nama = r[0] if r else u["username"]
+        body = ("<h1>Edit Nama Tampilan</h1>"
+                "<form method='post' action='/profile/edit'><label for='nt'>Nama tampilan</label>"
+                "<input id='nt' name='nama' value='%s'><button>Simpan</button></form>" % html.escape(nama))
+        self.send(page("Edit Profil", body, u))
+
+    def proses_edit_profil(self, u, g):
+        if not u:
+            return self.redirect("/login")
+        c = sqlite3.connect(DB)
+        c.execute("DELETE FROM profil_web WHERE user_id=%d" % u["id"])
+        c.execute("INSERT INTO profil_web(user_id,nama_tampilan) VALUES(%d,'%s')" % (u["id"], g("nama")))
+        c.commit(); c.close()
+        body = ("<h1>Tersimpan</h1><p class='ok'>Nama tampilan sekarang: <b>%s</b></p>"
+                "<p class='ket'>BONUS CSRF: form ini gak punya token. Halaman jahat di domain lain bisa "
+                "POST ke sini pakai cookie lu. Demonya: buat berkas HTML berisi form auto-submit "
+                "ke <code>/profile/edit</code> lalu buka di browser lain sambil login.</p>"
+                "<p class='ket'>Kode flag modul CSRF: <code>HAMBALI{csrf_tokopaledang}</code> "
+                "(kirim di <a href='/flag'>Papan Flag</a> setelah demo berhasil).</p>" % html.escape(g("nama")))
+        self.send(page("Profil", body, u))
 
     def serve_upload(self, path):
         nama = path.split("/uploads/", 1)[1]
