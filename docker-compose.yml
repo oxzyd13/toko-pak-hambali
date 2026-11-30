@@ -1,0 +1,11 @@
+services:
+  toko-pak-hambali:
+    build: .
+    image: toko-pak-hambali:lab
+    container_name: toko-pak-hambali
+    ports:
+      - "8383:8383"
+    restart: "no"
+
+volumes:
+  hambali-data:

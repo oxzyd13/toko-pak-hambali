@@ -1,0 +1,6 @@
+hambali.db
+uploads/*
+!uploads/daftar_harga.txt
+__pycache__/
+*.log
+.DS_Store

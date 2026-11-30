@@ -1,0 +1,11 @@
+Daftar Harga Toko Pak Hambali (per 29 Nov 2026)
+Kopi 200gr       Rp18.000
+Gula 1kg         Rp14.500
+Mie instan 5pcs  Rp12.500
+Kerupuk 1kg      Rp22.000
+Minyak 1L        Rp17.000
+Teh celup 25     Rp9.500
+Sarden 1 kaleng  Rp13.500
+Sabun 1 botol    Rp8.000
+
+Catatan pribadi: jangan lupa ganti password admin yang masih "kopiGulaPlek123"!
